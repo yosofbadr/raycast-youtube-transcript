@@ -1,0 +1,267 @@
+import { Action, ActionPanel, Alert, confirmAlert, Detail, Icon, Keyboard, LaunchProps, List } from "@raycast/api";
+import { showFailureToast, usePromise } from "@raycast/utils";
+import { useState } from "react";
+import { searchEntries } from "./history";
+import {
+  addToHistory,
+  clearHistory,
+  findVideoId,
+  getSegments,
+  preferredLanguages,
+  readHistory,
+  removeFromHistory,
+} from "./input";
+import {
+  BlockedError,
+  clock,
+  fetchVideo,
+  pickTrack,
+  toParagraphs,
+  toSrt,
+  toText,
+  toTimestampedText,
+  videoIdFromLink,
+} from "./youtube";
+
+export default function Command(props: LaunchProps<{ arguments: { url?: string } }>) {
+  const typed = props.arguments.url;
+  // Typed text that is not a link becomes a history search, so it needs no error message.
+  const { data: id, isLoading } = usePromise(findVideoId, [typed], { onError: () => undefined });
+
+  if (id) return <Transcript id={id} />;
+  if (isLoading) return <Detail isLoading />;
+  return <History initialSearch={typed} />;
+}
+
+function History({ initialSearch = "" }: { initialSearch?: string }) {
+  const [search, setSearch] = useState(initialSearch);
+  const { data: entries = [], isLoading, revalidate } = usePromise(readHistory);
+  const linkedId = videoIdFromLink(search);
+
+  return (
+    <List
+      isLoading={isLoading}
+      filtering={false}
+      searchText={search}
+      onSearchTextChange={setSearch}
+      searchBarPlaceholder="Paste a YouTube link or search your history"
+    >
+      <List.EmptyView
+        icon={Icon.Text}
+        title={search ? "Nothing found" : "No transcripts yet"}
+        description={search ? "Paste a YouTube link to get a new transcript." : "Paste a YouTube link to get started."}
+      />
+      {linkedId ? (
+        <List.Item
+          icon={Icon.Text}
+          title="Get Transcript"
+          subtitle={search.trim()}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Get Transcript"
+                icon={Icon.Text}
+                target={<Transcript id={linkedId} />}
+                onPop={() => {
+                  setSearch("");
+                  revalidate();
+                }}
+              />
+            </ActionPanel>
+          }
+        />
+      ) : (
+        searchEntries(entries, search).map(({ id, title, channel, openedAt }) => (
+          <List.Item
+            key={id}
+            icon={Icon.Video}
+            title={title}
+            subtitle={channel}
+            accessories={[{ date: new Date(openedAt) }]}
+            actions={
+              <ActionPanel>
+                <ActionPanel.Section>
+                  <Action.Push
+                    title="View Transcript"
+                    icon={Icon.Text}
+                    target={<Transcript id={id} />}
+                    onPop={revalidate}
+                  />
+                  <Action.OpenInBrowser
+                    title="Open in YouTube"
+                    url={videoUrl(id)}
+                    shortcut={Keyboard.Shortcut.Common.Open}
+                  />
+                </ActionPanel.Section>
+                <ActionPanel.Section>
+                  <Action
+                    title="Remove from History"
+                    icon={Icon.Trash}
+                    style={Action.Style.Destructive}
+                    shortcut={Keyboard.Shortcut.Common.Remove}
+                    onAction={async () => {
+                      await removeFromHistory(id);
+                      revalidate();
+                    }}
+                  />
+                  <Action
+                    title="Clear History"
+                    icon={Icon.Trash}
+                    style={Action.Style.Destructive}
+                    shortcut={Keyboard.Shortcut.Common.RemoveAll}
+                    onAction={async () => {
+                      const confirmed = await confirmAlert({
+                        title: "Clear transcript history?",
+                        message: "This also deletes the transcripts saved on this Mac.",
+                        icon: Icon.Trash,
+                        primaryAction: { title: "Clear History", style: Alert.ActionStyle.Destructive },
+                      });
+                      if (!confirmed) return;
+                      await clearHistory();
+                      revalidate();
+                    }}
+                  />
+                </ActionPanel.Section>
+              </ActionPanel>
+            }
+          />
+        ))
+      )}
+    </List>
+  );
+}
+
+function Transcript({ id }: { id: string }) {
+  const [trackId, setTrackId] = useState<string>();
+  const [showTimestamps, setShowTimestamps] = useState(false);
+  const onError = async (error: Error) => {
+    await showFailureToast(error, { title: "Could not get transcript" });
+  };
+  const video = usePromise(fetchVideo, [id], { onError });
+  const track =
+    video.data && (video.data.tracks.find((t) => t.id === trackId) ?? pickTrack(video.data, preferredLanguages()));
+  const transcript = usePromise(
+    async (videoId: string, selectedId?: string) => {
+      const selected = video.data?.tracks.find((t) => t.id === selectedId);
+      if (video.data?.id !== videoId || !selected) return undefined;
+      const segments = await getSegments(video.data, selected);
+      await addToHistory(video.data);
+      return segments;
+    },
+    [id, track?.id],
+    { execute: Boolean(track), onError },
+  );
+
+  const segments = transcript.data;
+  const error = video.error ?? transcript.error;
+  const url = videoUrl(id);
+  const text = segments ? toText(segments) : "";
+
+  let markdown = video.data ? `# ${escapeMarkdown(video.data.title)}\n\n` : "";
+  if (error) {
+    markdown += `**Could not get the transcript.** ${escapeMarkdown(error.message.replace(/\.$/, ""))}.`;
+    if (error instanceof BlockedError) markdown += " Try again later.";
+    else if (video.data && video.data.tracks.length > 1) markdown += " Press `Cmd+L` to choose another language.";
+  } else if (segments) {
+    markdown += toParagraphs(segments)
+      .map((p) => {
+        const link = `[${clock(p.start)}](${url}&t=${Math.floor(p.start / 1000)}s)`;
+        return showTimestamps ? `${link} ${escapeMarkdown(p.text)}` : escapeMarkdown(p.text);
+      })
+      .join("\n\n");
+  }
+
+  return (
+    <Detail
+      isLoading={video.isLoading || transcript.isLoading}
+      navigationTitle={video.data?.title}
+      markdown={markdown}
+      metadata={
+        video.data &&
+        track && (
+          <Detail.Metadata>
+            <Detail.Metadata.Label title="Channel" text={video.data.channel} />
+            <Detail.Metadata.Label title="Captions" text={track.name} />
+            {segments && <Detail.Metadata.Label title="Words" text={text.split(/\s+/).length.toLocaleString()} />}
+            <Detail.Metadata.Link title="Video" text="Open in YouTube" target={url} />
+          </Detail.Metadata>
+        )
+      }
+      actions={
+        <ActionPanel>
+          {error && (
+            <Action
+              title="Try Again"
+              icon={Icon.ArrowClockwise}
+              onAction={video.error ? video.revalidate : transcript.revalidate}
+            />
+          )}
+          {segments && (
+            <ActionPanel.Section>
+              <Action.CopyToClipboard title="Copy Transcript" content={text} />
+              <Action.Paste
+                title="Paste Transcript"
+                content={text}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "v" }}
+              />
+              <Action.CopyToClipboard
+                title="Copy with Timestamps"
+                content={toTimestampedText(segments)}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "t" }}
+              />
+              <Action.CopyToClipboard
+                title="Copy as SRT"
+                content={toSrt(segments)}
+                shortcut={Keyboard.Shortcut.Common.Duplicate}
+              />
+            </ActionPanel.Section>
+          )}
+          <ActionPanel.Section>
+            {segments && (
+              <Action
+                title={showTimestamps ? "Hide Timestamps" : "Show Timestamps"}
+                icon={Icon.Clock}
+                shortcut={{ modifiers: ["cmd"], key: "t" }}
+                onAction={() => setShowTimestamps(!showTimestamps)}
+              />
+            )}
+            {video.data && (
+              <ActionPanel.Submenu
+                title="Change Language"
+                icon={Icon.Globe}
+                shortcut={{ modifiers: ["cmd"], key: "l" }}
+              >
+                {video.data.tracks.map((t) => (
+                  <Action
+                    key={t.id}
+                    title={t.name}
+                    icon={t.id === track?.id ? Icon.CheckCircle : Icon.Circle}
+                    onAction={() => setTrackId(t.id)}
+                  />
+                ))}
+              </ActionPanel.Submenu>
+            )}
+            <Action.OpenInBrowser title="Open in YouTube" url={url} shortcut={Keyboard.Shortcut.Common.Open} />
+            <Action.Push
+              title="Show History"
+              icon={Icon.List}
+              shortcut={{ modifiers: ["cmd", "shift"], key: "h" }}
+              target={<History />}
+            />
+          </ActionPanel.Section>
+        </ActionPanel>
+      }
+    />
+  );
+}
+
+function videoUrl(id: string): string {
+  return `https://www.youtube.com/watch?v=${id}`;
+}
+
+function escapeMarkdown(text: string): string {
+  // Raycast reads \[ \] and \( \) as math, so brackets become character codes instead.
+  return text.replace(/[\\`*_{}[\]()#+\-!|<>~$&]/g, (char) =>
+    "[]()".includes(char) ? `&#${char.charCodeAt(0)};` : `\\${char}`,
+  );
+}
