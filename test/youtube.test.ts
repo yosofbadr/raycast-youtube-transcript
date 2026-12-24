@@ -203,9 +203,7 @@ test("defaults to the original language of a dubbed video", async (t) => {
 
 test("tells a block apart from a problem with the video", async (t) => {
   let reply = () => new Response("", { status: 429 });
-  t.mock.method(globalThis, "fetch", async (url: string) =>
-    String(url).includes("/watch?") ? new Response('"INNERTUBE_API_KEY": "k"') : reply(),
-  );
+  const youtube = t.mock.method(globalThis, "fetch", async () => reply());
   const refuse = (reason: string) => () => Response.json({ playabilityStatus: { status: "LOGIN_REQUIRED", reason } });
   const video = videoWith("en");
 
@@ -214,5 +212,7 @@ test("tells a block apart from a problem with the video", async (t) => {
   reply = refuse("Sign in to confirm you’re not a bot");
   await assert.rejects(yt.fetchVideo(ID), yt.BlockedError);
   reply = refuse("Sign in to confirm your age");
+  youtube.mock.resetCalls();
   await assert.rejects(yt.fetchVideo(ID), (error) => !(error instanceof yt.BlockedError));
+  assert.equal(youtube.mock.callCount(), 1); // A refusal is final.
 });

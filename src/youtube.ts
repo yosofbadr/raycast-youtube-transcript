@@ -77,14 +77,7 @@ export function videoIdFromInput(text: string): string | undefined {
 }
 
 export async function fetchVideo(id: string): Promise<Video> {
-  let player: PlayerResponse;
-  try {
-    player = await requestPlayer(id);
-    if (player.playabilityStatus?.status === "LOGIN_REQUIRED") throw new Error("YouTube asked for a sign-in");
-  } catch {
-    player = await requestPlayerWithPageKey(id);
-  }
-
+  const player = await requestPlayer(id);
   const { status, reason } = player.playabilityStatus ?? {};
   if (/not a bot/i.test(reason ?? "")) throw new BlockedError("YouTube is asking this IP address to sign in");
   if (status && status !== "OK") throw new Error(reason || `YouTube refused this video (${status})`);
@@ -299,24 +292,11 @@ async function request(url: string | URL, init?: RequestInit): Promise<Response>
   return response;
 }
 
-async function requestPlayer(id: string, key?: string): Promise<PlayerResponse> {
-  const response = await request(key ? `${PLAYER_URL}?key=${key}` : PLAYER_URL, {
+async function requestPlayer(id: string): Promise<PlayerResponse> {
+  const response = await request(PLAYER_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ context: CONTEXT, videoId: id }),
   });
   return (await response.json()) as PlayerResponse;
-}
-
-/** Slower route: reads the API key from the video page first, as youtube-transcript-api does. */
-async function requestPlayerWithPageKey(id: string): Promise<PlayerResponse> {
-  const pageUrl = `https://www.youtube.com/watch?v=${id}`;
-  let html = await (await request(pageUrl)).text();
-  if (html.includes('action="https://consent.youtube.com/s"')) {
-    const value = html.match(/name="v" value="(.*?)"/)?.[1];
-    html = await (await request(pageUrl, { headers: { Cookie: `CONSENT=YES+${value}` } })).text();
-  }
-  const key = html.match(/"INNERTUBE_API_KEY":\s*"([\w-]+)"/)?.[1];
-  if (!key) throw new BlockedError("YouTube blocked the request or changed its page");
-  return requestPlayer(id, key);
 }
