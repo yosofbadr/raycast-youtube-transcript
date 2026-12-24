@@ -11,7 +11,7 @@ import {
   List,
 } from "@raycast/api";
 import { showFailureToast, useCachedState, usePromise } from "@raycast/utils";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { searchEntries } from "./history";
 import {
   addToHistory,
@@ -22,17 +22,23 @@ import {
   readHistory,
   removeFromHistory,
 } from "./input";
+import { searchSegments } from "./search";
 import {
   BlockedError,
   clock,
   fetchVideo,
   pickTrack,
+  type Segment,
   toParagraphs,
   toSrt,
   toText,
   toTimestampedText,
+  type Video,
   videoIdFromLink,
 } from "./youtube";
+
+/** A search for a common word in a long video can match thousands of lines. */
+const MAX_MATCHES = 200;
 
 export default function Command(props: LaunchProps<{ arguments: { url?: string } }>) {
   const typed = props.arguments.url;
@@ -177,7 +183,7 @@ function Transcript({ id }: { id: string }) {
   } else if (segments) {
     markdown += toParagraphs(segments)
       .map((p) => {
-        const link = `[${clock(p.start)}](${url}&t=${Math.floor(p.start / 1000)}s)`;
+        const link = `[${clock(p.start)}](${videoUrl(id, p.start)})`;
         return showTimestamps ? `${link} ${escapeMarkdown(p.text)}` : escapeMarkdown(p.text);
       })
       .join("\n\n");
@@ -238,6 +244,14 @@ function Transcript({ id }: { id: string }) {
             </ActionPanel.Section>
           )}
           <ActionPanel.Section>
+            {segments && video.data && (
+              <Action.Push
+                title="Search Transcript"
+                icon={Icon.MagnifyingGlass}
+                shortcut={{ modifiers: ["cmd"], key: "f" }}
+                target={<TranscriptSearch video={video.data} segments={segments} />}
+              />
+            )}
             {segments && (
               <Action
                 title={showTimestamps ? "Hide Timestamps" : "Show Timestamps"}
@@ -276,8 +290,59 @@ function Transcript({ id }: { id: string }) {
   );
 }
 
-function videoUrl(id: string): string {
-  return `https://www.youtube.com/watch?v=${id}`;
+/** Lists the matching lines, or the paragraphs of the transcript until something is typed. */
+function TranscriptSearch({ video, segments }: { video: Video; segments: Segment[] }) {
+  const [search, setSearch] = useState("");
+  const paragraphs = useMemo(() => toParagraphs(segments), [segments]);
+  const matches = useMemo(() => searchSegments(segments, search), [segments, search]);
+  const searching = Boolean(search.trim());
+  const count = matches.length.toLocaleString();
+
+  return (
+    <List
+      filtering={false}
+      navigationTitle={video.title}
+      onSearchTextChange={setSearch}
+      searchBarPlaceholder={`Search ${video.title}`}
+    >
+      <List.EmptyView icon={Icon.MagnifyingGlass} title="Nothing found" description="Try fewer or different words." />
+      <List.Section
+        title={
+          !searching
+            ? "Transcript"
+            : matches.length > MAX_MATCHES
+              ? `First ${MAX_MATCHES} of ${count} matches`
+              : `${count} ${matches.length === 1 ? "match" : "matches"}`
+        }
+      >
+        {(searching ? matches.slice(0, MAX_MATCHES) : paragraphs).map(({ start, text }, index) => {
+          const url = videoUrl(video.id, start);
+          return (
+            <List.Item
+              key={`${index}/${start}`}
+              title={text}
+              accessories={[{ text: clock(start) }]}
+              actions={
+                <ActionPanel>
+                  <Action.OpenInBrowser title="Open Video at This Moment" url={url} />
+                  <Action.CopyToClipboard
+                    title="Copy Link to This Moment"
+                    content={url}
+                    shortcut={Keyboard.Shortcut.Common.Copy}
+                  />
+                </ActionPanel>
+              }
+            />
+          );
+        })}
+      </List.Section>
+    </List>
+  );
+}
+
+function videoUrl(id: string, ms?: number): string {
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  return ms === undefined ? url : `${url}&t=${Math.floor(ms / 1000)}s`;
 }
 
 function escapeMarkdown(text: string): string {
