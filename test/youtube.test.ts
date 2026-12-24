@@ -118,6 +118,17 @@ test("checks default captions that have a custom name", async (t) => {
   assert.equal((await yt.fetchSegments(video, video.tracks[0]))[0].text, "hola");
 });
 
+test("keeps named default captions when only their own text comes back", async (t) => {
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const { hl } = JSON.parse(String(init.body)).context.client;
+    if (hl === "fr") return new Response("", { status: 500 });
+    return Response.json(panel([[0, hl === "es" ? "hola a todos" : "hello everyone"]]));
+  });
+  const video = videoWith("en", "es", "fr");
+  video.tracks[0].id = ".en.eEY6OEpapPo";
+  assert.equal((await yt.fetchSegments(video, video.tracks[0]))[0].text, "hello everyone");
+});
+
 test("retries once when YouTube refuses a transcript request", async (t) => {
   let calls = 0;
   t.mock.method(globalThis, "fetch", async () =>

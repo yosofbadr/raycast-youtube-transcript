@@ -26,6 +26,15 @@ test("live: auto-generated captions", async () => {
   assert.ok((await yt.fetchSegments(video, video.defaultTrack)).length > 10);
 });
 
+test("live: default captions the uploader named", async () => {
+  const video = await yt.fetchVideo("UF8uR6Z6KLc");
+  assert.match(yt.toText(await yt.fetchSegments(video, video.defaultTrack)), /^This program is brought to you by/);
+
+  // YouTube returns Spanish captions for the English ones of this video.
+  const wrong = await yt.fetchVideo("kJQP7kiw5Fk");
+  await assert.rejects(yt.fetchSegments(wrong, wrong.defaultTrack), /did not return this language/);
+});
+
 test("live: missing video gives YouTube's reason", async () => {
   await assert.rejects(yt.fetchVideo("xxxxxxxxxxx"), /unavailable/);
 });
