@@ -35,6 +35,8 @@ test("picks the first preferred language, then falls back to the default", () =>
   assert.equal(yt.pickTrack(video, ["en"]), video.tracks[1]);
   assert.equal(yt.pickTrack(video, ["ja", "en-US"]), video.tracks[1]);
   assert.equal(yt.pickTrack(video, ["ja"]), video.defaultTrack);
+  assert.equal(yt.findTrack(video, ["en"]), video.tracks[1]);
+  assert.equal(yt.findTrack(video, ["ja"]), undefined);
 });
 
 test("formats times", () => {
