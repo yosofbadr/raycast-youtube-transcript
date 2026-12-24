@@ -1,5 +1,16 @@
-import { Action, ActionPanel, Alert, confirmAlert, Detail, Icon, Keyboard, LaunchProps, List } from "@raycast/api";
-import { showFailureToast, usePromise } from "@raycast/utils";
+import {
+  Action,
+  ActionPanel,
+  Alert,
+  Color,
+  confirmAlert,
+  Detail,
+  Icon,
+  Keyboard,
+  LaunchProps,
+  List,
+} from "@raycast/api";
+import { showFailureToast, useCachedState, usePromise } from "@raycast/utils";
 import { useState } from "react";
 import { searchEntries } from "./history";
 import {
@@ -133,7 +144,8 @@ function History({ initialSearch = "" }: { initialSearch?: string }) {
 
 function Transcript({ id }: { id: string }) {
   const [trackId, setTrackId] = useState<string>();
-  const [showTimestamps, setShowTimestamps] = useState(false);
+  // Remembered, so the next transcript opens the same way.
+  const [showTimestamps, setShowTimestamps] = useCachedState("showTimestamps", false);
   const onError = async (error: Error) => {
     await showFailureToast(error, { title: "Could not get transcript" });
   };
@@ -183,6 +195,15 @@ function Transcript({ id }: { id: string }) {
             <Detail.Metadata.Label title="Channel" text={video.data.channel} />
             <Detail.Metadata.Label title="Captions" text={track.name} />
             {segments && <Detail.Metadata.Label title="Words" text={text.split(/\s+/).length.toLocaleString()} />}
+            {segments && (
+              <Detail.Metadata.TagList title="Timestamps">
+                <Detail.Metadata.TagList.Item
+                  text={showTimestamps ? "On" : "Off"}
+                  color={showTimestamps ? Color.Red : Color.SecondaryText}
+                  onAction={() => setShowTimestamps(!showTimestamps)}
+                />
+              </Detail.Metadata.TagList>
+            )}
             <Detail.Metadata.Link title="Video" text="Open in YouTube" target={url} />
           </Detail.Metadata>
         )
