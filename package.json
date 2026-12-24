@@ -43,6 +43,13 @@
       ]
     }
   ],
+  "tools": [
+    {
+      "name": "get-transcript",
+      "title": "Get Transcript",
+      "description": "Get the transcript of a YouTube video, to summarize it, quote it or answer questions about it."
+    }
+  ],
   "preferences": [
     {
       "name": "languages",
